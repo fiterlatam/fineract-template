@@ -70,86 +70,65 @@ public class PromissoryNoteServiceImpl implements PromissoryNoteService {
     private final PromissoryNoteTemplateMapper promissoryNoteTemplateMapper;
     private final PlatformSecurityContext context;
 
+    private static final String MORTGAGE_GUARANTEE_TYPE = "Hipoteca";
+
     @Override
     public String generatePromissoryNote(String json) {
         final AppUser currentUser = this.context.authenticatedUser();
         currentUser.hasAnyPermission("GENERATE_PROMISSORY_NOTE");
 
-        int type = 0;
         JsonObject object = JsonParser.parseString(json).getAsJsonObject();
         final Long loanId = object.get("loanId").getAsLong();
 
         Loan loan = loanRepository.findById(loanId).get();
-        final boolean containsGuarantee = loanRepository.containsGuaranteeLoan(loanId) > 0;
+
+        // Condiciones del SOW: el pagaré se emite para créditos sin garantía, o con garantías no hipotecarias
+        // (individuales o combinadas) cuyo monto aprobado sea menor al límite parametrizable. Si alguna garantía es
+        // hipoteca, no se emite pagaré. Los fiadores cuentan como garantía no hipotecaria.
+        final boolean containsFiador = loanRepository.containsFiador(loanId) > 0;
+        final boolean containsRealGuarantee = loanRepository.containsGuaranteeLoan(loanId) > 0;
+        final boolean containsGuarantee = containsRealGuarantee || containsFiador;
+        final boolean containsMortgage = loanRepository.countGuaranteesByLoanIdAndType(loanId, MORTGAGE_GUARANTEE_TYPE) > 0;
         final BigDecimal limitAmount = configurationDomainService.getMaxLimitAmountForPromissoryNotePae();
-        final boolean isApprovedAmount = loan.getApprovedPrincipal().compareTo(limitAmount) < 0;
-        final boolean nonMortgage = loanRepository.containsGuaranteeByLoanIdAndName(loanId, "Hipoteca") > 0;
+        final boolean isUnderLimit = loan.getApprovedPrincipal().compareTo(limitAmount) < 0;
 
-        // credito sin garantía ó garantía no hipotecaria y monto aprobado menor al limite y esta desembolsado
-        if ((containsGuarantee && (!nonMortgage && isApprovedAmount)) && loan.isDisbursed()) {
-
-            final boolean containsFiador = loanRepository.containsFiador(loanId) > 0;
-            final Long canWriteAndReadClientl = loanRepository.retrieveCanWriteAndReadClient(loanId);
-            final boolean canWriteAndReadClient = canWriteAndReadClientl != null && canWriteAndReadClientl == 1;
-            final Long canWriteAndReadFiadorL = loanRepository.retrieveCanWriteAndReadGuarantor(loanId);
-            final boolean canWriteAndReadFiador = containsFiador ? canWriteAndReadFiadorL != null && canWriteAndReadFiadorL == 1 : false;
-
-            if (!containsFiador && !containsGuarantee) { // sin fiador y sin garantía
-
-                if (!canWriteAndReadClient) { // cliente no sabe leer ni escribir
-                    log.info("Going to Print Pagare 1");
-                    type = 1;
-                } else { // cliente sabe leer y escribir
-                    log.info("Going to Print Pagare 2");
-                    type = 2;
-                }
-
-            } else {
-                if (containsGuarantee) { // contiene fiador y garantía
-
-                    if (!canWriteAndReadFiador && !canWriteAndReadClient) { // cliente y fiador no saben leer ni
-                        log.info("Going to Print Pagare 5");
-                        // escribir
-                        type = 5;
-                    } else if (canWriteAndReadClient && !canWriteAndReadFiador) { // cliente sabe leer y escribir pero
-                                                                                  // el fiador no
-                        log.info("Going to Print Pagare 6");
-                        type = 6;
-                    } else if (!canWriteAndReadClient) { // cliente no sabe leer ni escribir
-                        log.info("Going to Print Pagare 3");
-                        type = 3;
-                    } else { // se supone cliente y fiador sabe leer y escribir
-                        log.info("Going to Print Pagare 4");
-                        type = 4;
-                    }
-                }
-            }
-
-        } else {
-            List<ApiParameterError> errors = new ArrayList<>();
-
-            if (!loan.isDisbursed()) {
-                errors.add(ApiParameterError.parameterError("loan.not.disbursed", "The loan has not been disbursed", "loanId", loanId));
-            }
-
-            if (!containsGuarantee || nonMortgage) {
-                errors.add(ApiParameterError.parameterError("loan.must.have.both.guarantor.and.mortgage",
-                        "The loan should have both guarantor and mortgage", "guaranteeType", null));
-            }
-
-            if (!isApprovedAmount) {
-                errors.add(ApiParameterError.parameterError("loan.amount.exceeds.limit",
-                        "The approved amount exceeds the allowed limit for promissory note", "approvedAmount", null));
-            }
-
-            if (!containsGuarantee) {
-                errors.add(
-                        ApiParameterError.parameterError("loan.no.guarantee", "The loan does not contain a guarantee", "guarantee", null));
-            }
-
+        final List<ApiParameterError> errors = new ArrayList<>();
+        if (!loan.isDisbursed()) {
+            errors.add(ApiParameterError.parameterError("loan.not.disbursed", "The loan has not been disbursed", "loanId", loanId));
+        }
+        if (containsMortgage) {
+            errors.add(ApiParameterError.parameterError("loan.has.mortgage.guarantee",
+                    "Promissory notes are not issued for loans with a mortgage guarantee", "guaranteeType", null));
+        }
+        if (containsGuarantee && !isUnderLimit) {
+            errors.add(ApiParameterError.parameterError("loan.amount.exceeds.limit",
+                    "The approved amount exceeds the allowed limit for promissory note", "approvedAmount", null));
+        }
+        if (!errors.isEmpty()) {
             throw new PlatformApiDataValidationException("err.msg.does.not.comply",
                     "The loan does not comply requires of amount of promissory note", errors);
         }
+
+        final Long canWriteAndReadClientL = loanRepository.retrieveCanWriteAndReadClient(loanId);
+        final boolean canWriteAndReadClient = canWriteAndReadClientL != null && canWriteAndReadClientL == 1;
+        final Long canWriteAndReadFiadorL = containsFiador ? loanRepository.retrieveCanWriteAndReadGuarantor(loanId) : null;
+        final boolean canWriteAndReadFiador = canWriteAndReadFiadorL != null && canWriteAndReadFiadorL == 1;
+
+        // La plantilla depende de si hay fiador y de quién sabe leer y escribir (testigos)
+        final int type;
+        if (!containsFiador) {
+            type = canWriteAndReadClient ? 2 : 1; // sin fiador: sin testigo / con testigo
+        } else if (canWriteAndReadClient && canWriteAndReadFiador) {
+            type = 4; // con fiador, sin testigos
+        } else if (!canWriteAndReadClient && canWriteAndReadFiador) {
+            type = 3; // con fiador y testigo para la clienta
+        } else if (canWriteAndReadClient) {
+            type = 6; // con fiador y testigo para el fiador
+        } else {
+            type = 5; // con fiador y testigo para clienta y fiador
+        }
+        log.info("Going to Print Pagare {} (fiador: {}, garantía real: {}, clienta lee/escribe: {}, fiador lee/escribe: {})", type,
+                containsFiador, containsRealGuarantee, canWriteAndReadClient, canWriteAndReadFiador);
 
         return redirectPromissoryNote(type, json);
     }
