@@ -143,6 +143,7 @@ public enum PrequalificationStatus {
             break;
             case 914:
                 enumeration = PrequalificationStatus.PRE_COMMITTEE_A_PENDING_APPROVAL_WITH_EXCEPTIONS;
+            break;
             case 304:
                 enumeration = PrequalificationStatus.WITHDRAWN_BY_CLIENT;
             break;
