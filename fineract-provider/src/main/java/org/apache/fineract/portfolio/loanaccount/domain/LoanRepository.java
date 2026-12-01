@@ -118,10 +118,11 @@ public interface LoanRepository extends JpaRepository<Loan, Long>, JpaSpecificat
             + "            ' ', " + "            COALESCE(segundo_apellido, '') " + "        ) " + "    ) AS nombre_completo, "
             + "    DPI_fiador_tercero, " + "    direccion_notificaciones" + " FROM p_fiador WHERE loan_id = ?1";
 
-    String CAN_READ_AND_WRITE_FIADOR = "SELECT " + "CASE LOWER(cv.code_value) " + "   WHEN 'si' THEN TRUE ELSE FALSE END AS value "
+    // MIN: con varios fiadores, solo se considera que "saben leer y escribir" si todos saben
+    String CAN_READ_AND_WRITE_FIADOR = "SELECT MIN(CASE LOWER(cv.code_value) WHEN 'si' THEN 1 ELSE 0 END) AS value "
             + "FROM p_fiador fi " + "LEFT JOIN m_code_value cv ON cv.id = fi.readWrite_cd_puede_leer_escribir " + "WHERE fi.loan_id = ?1";
 
-    String CAN_READ_AND_WRITE_SOLICITANTE = "SELECT " + "CASE LOWER(cv.code_value) " + "   WHEN 'si' THEN TRUE ELSE FALSE END AS value "
+    String CAN_READ_AND_WRITE_SOLICITANTE = "SELECT MIN(CASE LOWER(cv.code_value) WHEN 'si' THEN 1 ELSE 0 END) AS value "
             + "FROM p_solicitante sl " + "LEFT JOIN m_code_value cv ON cv.id = sl.readWrite_cd_puede_leer_escribir "
             + "WHERE sl.loan_id = ?1";
 
@@ -238,9 +239,9 @@ public interface LoanRepository extends JpaRepository<Loan, Long>, JpaSpecificat
     @Query(value = "SELECT COUNT(*) FROM p_garantia WHERE loan_id = ?1", nativeQuery = true)
     Long containsGuaranteeLoan(Long loanId);
 
-    @Query(value = "SELECT COUNT(*) " + "FROM p_garantia gr " + "LEFT JOIN m_code_value cv ON cv.id = gr.guaranteeType_cd_tipo_garantia "
-            + "WHERE loan_id = ?1 AND cv.code_value <> ?2", nativeQuery = true)
-    Long containsGuaranteeByLoanIdAndName(Long loanId, String name);
+    @Query(value = "SELECT COUNT(*) FROM p_garantia gr INNER JOIN m_code_value cv ON cv.id = gr.guaranteeType_cd_tipo_garantia "
+            + "WHERE gr.loan_id = ?1 AND LOWER(TRIM(cv.code_value)) = LOWER(?2)", nativeQuery = true)
+    Long countGuaranteesByLoanIdAndType(Long loanId, String guaranteeType);
 
     @Query(value = "SELECT COUNT(*) FROM p_fiador WHERE loan_id = ?1", nativeQuery = true)
     Long containsFiador(Long loanId);
