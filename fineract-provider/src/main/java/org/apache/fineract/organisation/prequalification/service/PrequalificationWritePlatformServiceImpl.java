@@ -53,6 +53,7 @@ import org.apache.fineract.infrastructure.core.api.JsonCommand;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResultBuilder;
 import org.apache.fineract.infrastructure.core.domain.JdbcSupport;
+import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 import org.apache.fineract.infrastructure.core.serialization.JsonParserHelper;
 import org.apache.fineract.infrastructure.core.service.DateUtils;
@@ -904,7 +905,14 @@ public class PrequalificationWritePlatformServiceImpl implements Prequalificatio
                 prequalificationGroup.updateStatus(lastStatus);
             }
             if (action.equals("approvepreviouscommitee")) {
-                fromStatus = lastStatus.getValue();
+                // Argumentación de renegociación: tras rechazar la renegociación y argumentar, el caso regresa al
+                // comité que la propuso (estado previo a RENEGOTIATION_AGENCY_LEAD)
+                if (!PrequalificationStatus.RENEGOTIATION_AGENCY_LEAD.equals(PrequalificationStatus.fromInt(fromStatus))) {
+                    throw new GeneralPlatformDomainRuleException("error.msg.prequalification.not.in.renegotiation",
+                            "La precalificación " + entityId + " no está en renegociación; no se puede regresar al comité.", entityId);
+                }
+                prequalificationGroup.updateStatus(lastStatus);
+                withExceptions = StringUtils.containsIgnoreCase(lastStatus.toString(), "WITH_EXCEPTIONS");
             }
 
         } else {
