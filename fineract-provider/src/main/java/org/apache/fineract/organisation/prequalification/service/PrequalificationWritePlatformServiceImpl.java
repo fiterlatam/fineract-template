@@ -963,7 +963,14 @@ public class PrequalificationWritePlatformServiceImpl implements Prequalificatio
                 prequalificationGroup.updateStatus(lastStatus);
             }
             if (action.equals("approvepreviouscommitee")) {
-                fromStatus = lastStatus.getValue();
+                // Argumentación de renegociación: tras rechazar la renegociación y argumentar, el caso regresa al
+                // comité que la propuso (estado previo a RENEGOTIATION_AGENCY_LEAD)
+                if (!PrequalificationStatus.RENEGOTIATION_AGENCY_LEAD.equals(PrequalificationStatus.fromInt(fromStatus))) {
+                    throw new GeneralPlatformDomainRuleException("error.msg.prequalification.not.in.renegotiation",
+                            "La precalificación " + entityId + " no está en renegociación; no se puede regresar al comité.", entityId);
+                }
+                prequalificationGroup.updateStatus(lastStatus);
+                withExceptions = StringUtils.containsIgnoreCase(lastStatus.toString(), "WITH_EXCEPTIONS");
             }
 
         } else {
