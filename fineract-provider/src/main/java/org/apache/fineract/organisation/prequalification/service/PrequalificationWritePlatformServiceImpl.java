@@ -979,6 +979,13 @@ public class PrequalificationWritePlatformServiceImpl implements Prequalificatio
 
         statusLog.setFromStatus(prequalificationGroup.getStatus());
 
+        // "Modificar solicitud" (p. ej. desde renegociación): la renegociación pendiente deja de aplicar
+        this.renegotiationRepository.getRenegotiationByPrequalificationId(prequalificationGroup.getId()).stream()
+                .filter(renegotiation -> "PENDING".equalsIgnoreCase(renegotiation.getStatus())).forEach(renegotiation -> {
+                    renegotiation.setStatus("CANCELLED");
+                    this.renegotiationRepository.saveRenegotiation(renegotiation);
+                });
+
         this.preQualificationLogRepository.saveAndFlush(statusLog);
         prequalificationGroup.updateStatus(PrequalificationStatus.fromInt(statusLog.getToStatus()));
         this.prequalificationGroupRepositoryWrapper.save(prequalificationGroup);
