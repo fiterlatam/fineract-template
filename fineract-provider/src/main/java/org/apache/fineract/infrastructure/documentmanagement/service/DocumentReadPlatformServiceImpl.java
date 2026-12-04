@@ -99,6 +99,7 @@ public class DocumentReadPlatformServiceImpl implements DocumentReadPlatformServ
                     d.id as id, d.parent_entity_type as parentEntityType, d.parent_entity_id as parentEntityId, d.name as name,
                     d.file_name as fileName, d.size as fileSize, d.type as fileType, d.date_created as dateCreated,
                     cvdt.code_value as documentTypeValue, cvdp.code_value as documentPurposeValue,
+                    d.document_type as documentTypeId, d.document_purpose as guaranteeNo,
                     d.description as description, d.location as location, d.storage_type_enum as storageType,
                     d.document_meta_data as documentMetaData
                     from m_document d  left join m_code_value cvdt on d.document_type = cvdt.id
@@ -119,6 +120,8 @@ public class DocumentReadPlatformServiceImpl implements DocumentReadPlatformServ
             final String documentTypeValue = rs.getString("documentTypeValue");
             final String documentPurposeValue = rs.getString("documentPurposeValue");
             final String documentMetaData = rs.getString("documentMetaData");
+            final String documentTypeId = rs.getString("documentTypeId");
+            final String guaranteeNo = rs.getString("guaranteeNo");
             final LocalDateTime dateCreated = JdbcSupport.getLocalDateTime(rs, "dateCreated");
             String location = null;
             Integer storageType = null;
@@ -129,7 +132,7 @@ public class DocumentReadPlatformServiceImpl implements DocumentReadPlatformServ
                 storageType = rs.getInt("storageType");
             }
             return new DocumentData(id, parentEntityType, parentEntityId, name, fileName, fileSize, fileType, description, location,
-                    storageType, documentTypeValue, documentPurposeValue, dateCreated, documentMetaData);
+                    storageType, documentTypeValue, documentPurposeValue, dateCreated, documentMetaData, documentTypeId, guaranteeNo);
         }
     }
 }
