@@ -972,6 +972,14 @@ public class PrequalificationWritePlatformServiceImpl implements Prequalificatio
                 }
                 prequalificationGroup.updateStatus(lastStatus);
                 withExceptions = StringUtils.containsIgnoreCase(lastStatus.toString(), "WITH_EXCEPTIONS");
+                // E6-01: argumentar es una opción directa (sin rechazar antes); la propuesta pendiente queda rechazada por la argumentación
+                this.renegotiationRepository.getRenegotiationByPrequalificationId(prequalificationGroup.getId()).stream()
+                        .filter(renegotiation -> "PENDING".equalsIgnoreCase(renegotiation.getStatus())).forEach(renegotiation -> {
+                            renegotiation.setStatus("REJECTED");
+                            renegotiation.setApprovedDate(DateUtils.getLocalDateTimeOfSystem());
+                            renegotiation.setApprovedBy(appUser);
+                            this.renegotiationRepository.saveRenegotiation(renegotiation);
+                        });
             }
 
         } else {
