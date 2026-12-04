@@ -865,6 +865,7 @@ public class PrequalificationWritePlatformServiceImpl implements Prequalificatio
     public CommandProcessingResult sendForAnalysis(Long entityId, JsonCommand command, Boolean withExceptions) {
         final PrequalificationGroup prequalificationGroup = this.prequalificationGroupRepositoryWrapper
                 .findOneWithNotFoundDetection(entityId);
+        assertPrequalificationOpen(prequalificationGroup);
 
         AppUser appUser = this.context.authenticatedUser();
         PrequalificationChecklistData prequalificationChecklistData = this.prequalificationChecklistReadPlatformService
@@ -1068,6 +1069,7 @@ public class PrequalificationWritePlatformServiceImpl implements Prequalificatio
         AppUser addedBy = this.context.authenticatedUser();
         final PrequalificationGroup prequalificationGroup = this.prequalificationGroupRepositoryWrapper
                 .findOneWithNotFoundDetection(entityId);
+        assertPrequalificationOpen(prequalificationGroup);
         Integer fromStatus = prequalificationGroup.getStatus();
         if (action.equals("sendtoagency")) {
             return sendToAgency(entityId, command);
@@ -1529,6 +1531,7 @@ public class PrequalificationWritePlatformServiceImpl implements Prequalificatio
     public CommandProcessingResult assignPrequalification(Long entityId, JsonCommand command) {
         final PrequalificationGroup prequalificationGroup = this.prequalificationGroupRepositoryWrapper
                 .findOneWithNotFoundDetection(entityId);
+        assertPrequalificationOpen(prequalificationGroup);
         AppUser currentUser = this.context.getAuthenticatedUserIfPresent();
 
         Integer status = prequalificationGroup.getStatus();
@@ -1637,6 +1640,19 @@ public class PrequalificationWritePlatformServiceImpl implements Prequalificatio
         }
 
         return finalStatus;
+    }
+
+    // E4-04: una precalificación rechazada o retirada está cerrada y no puede volver a avanzar en el flujo
+    private void assertPrequalificationOpen(final PrequalificationGroup prequalificationGroup) {
+        final PrequalificationStatus status = PrequalificationStatus.fromInt(prequalificationGroup.getStatus());
+        final List<PrequalificationStatus> closedStatuses = List.of(PrequalificationStatus.REJECTED,
+                PrequalificationStatus.WITHDRAWN_BY_CLIENT, PrequalificationStatus.BLACKLIST_REJECTED);
+        if (closedStatuses.contains(status)) {
+            throw new GeneralPlatformDomainRuleException("error.msg.prequalification.closed",
+                    "La precalificación " + prequalificationGroup.getPrequalificationNumber() + " está cerrada (" + status
+                            + ") y no puede continuar en el flujo.",
+                    prequalificationGroup.getId(), status.toString());
+        }
     }
 
     private boolean notSameGroup(Integer fromStatus, Integer committeeRequired) {

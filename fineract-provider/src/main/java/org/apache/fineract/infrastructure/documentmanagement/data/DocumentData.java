@@ -39,12 +39,24 @@ public class DocumentData {
     private final Integer storageType;
     private final String documentType;
     private final String documentPurpose;
+    // Valores guardados tal cual en m_document (sin traducir a code value). En documentos PAE:
+    // documentTypeId = id de la categoría de garantía y guaranteeNo = número de garantía (1, 2, …)
+    private final String documentTypeId;
+    private final String guaranteeNo;
     private final LocalDate dateCreated;
     private final String documentMetaData;
 
     public DocumentData(final Long id, final String parentEntityType, final Long parentEntityId, final String name, final String fileName,
             final Long size, final String type, final String description, final String location, final Integer storageType,
             final String documentType, final String documentPurpose, LocalDateTime dateCreated, String documentMetaData) {
+        this(id, parentEntityType, parentEntityId, name, fileName, size, type, description, location, storageType, documentType,
+                documentPurpose, dateCreated, documentMetaData, null, null);
+    }
+
+    public DocumentData(final Long id, final String parentEntityType, final Long parentEntityId, final String name, final String fileName,
+            final Long size, final String type, final String description, final String location, final Integer storageType,
+            final String documentType, final String documentPurpose, LocalDateTime dateCreated, String documentMetaData,
+            final String documentTypeId, final String guaranteeNo) {
         this.id = id;
         this.parentEntityType = parentEntityType;
         this.parentEntityId = parentEntityId;
@@ -58,6 +70,8 @@ public class DocumentData {
         this.documentType = documentType;
         this.documentPurpose = documentPurpose;
         this.documentMetaData = documentMetaData;
+        this.documentTypeId = documentTypeId;
+        this.guaranteeNo = guaranteeNo;
         this.dateCreated = dateCreated != null ? dateCreated.toLocalDate() : null;
     }
 
