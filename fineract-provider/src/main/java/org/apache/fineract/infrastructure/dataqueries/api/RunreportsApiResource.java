@@ -72,6 +72,8 @@ public class RunreportsApiResource {
 
     public static final String IS_SELF_SERVICE_USER_REPORT_PARAMETER = "isSelfServiceUserReport";
 
+    private static final String GENERATE_PROMISSORY_NOTE_PERMISSION = "GENERATE_PROMISSORY_NOTE";
+
     private final PlatformSecurityContext context;
     private final ReadReportingService readExtraDataAndReportingService;
     private final ReportingProcessServiceProvider reportingProcessServiceProvider;
@@ -134,7 +136,8 @@ public class RunreportsApiResource {
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "OK", content = @Content(schema = @Schema(implementation = RunreportsApiResourceSwagger.RunReportsResponse.class))) })
     public String generatePromissoryNotePdf(@Parameter(hidden = true) final String apiRequestBodyAsJson) {
-        context.authenticatedUser();
+        // Emitir pagaré requiere el permiso GENERATE_PROMISSORY_NOTE (el mismo con el que Mifos muestra el menú "Pagaré")
+        context.authenticatedUser().validateHasPermissionTo(GENERATE_PROMISSORY_NOTE_PERMISSION);
         return promissoryNoteService.generatePromissoryNote(apiRequestBodyAsJson);
     }
 
