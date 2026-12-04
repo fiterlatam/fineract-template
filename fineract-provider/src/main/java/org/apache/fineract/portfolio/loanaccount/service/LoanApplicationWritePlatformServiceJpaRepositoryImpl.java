@@ -1624,6 +1624,19 @@ public class LoanApplicationWritePlatformServiceJpaRepositoryImpl implements Loa
             // http://stackoverflow.com/questions/17151757/hibernate-cascade-update-gives-null-pointer/17334374#17334374
             this.loanRepositoryWrapper.saveAndFlush(existingLoanApplication);
 
+            // PAE: si cambió el monto del crédito (p. ej. al modificar la solicitud en renegociación), el monto aprobado del
+            // integrante de la precalificación lo sigue; la aprobación por comité aprueba el crédito con ese monto y las
+            // reglas de comité se calculan con él. El monto solicitado original se conserva.
+            final PrequalificationGroup paePrequalification = prequalificationGroup;
+            if (paePrequalification != null && paePrequalification.isPrequalificationTypePAE() && changes.containsKey("principal")) {
+                final BigDecimal newPrincipal = existingLoanApplication.getProposedPrincipal();
+                final Long loanClientId = existingLoanApplication.getClientId();
+                final boolean singleMember = paePrequalification.getMembers().size() == 1;
+                paePrequalification.getMembers().stream()
+                        .filter(m -> singleMember || (loanClientId != null && loanClientId.equals(m.getClientId())))
+                        .forEach(m -> m.updateApprovedAmount(newPrincipal));
+            }
+
             if (prequalificationGroup != null && prequalificationGroup.isPrequalificationTypeGroup()) {
                 GroupLoanAdditionals additionals = this.groupLoanAdditionalsRepository
                         .getGroupLoanAdditionalsByLoan(existingLoanApplication);
