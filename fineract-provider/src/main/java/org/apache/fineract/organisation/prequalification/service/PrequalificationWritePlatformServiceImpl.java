@@ -32,10 +32,12 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.transaction.Transactional;
 import javax.ws.rs.NotFoundException;
@@ -177,6 +179,7 @@ public class PrequalificationWritePlatformServiceImpl implements Prequalificatio
         final Boolean individualPrequalification = command.booleanPrimitiveValueOfParameterNamed("individual");
 
         this.dataValidator.validateForCreate(command.json());
+        validateNoDuplicateMemberDpi(command);
         final Long productId = command.longValueOfParameterNamed(PrequalificatoinApiConstants.productIdParamName);
         final Long centerGroupId = command.longValueOfParameterNamed(PrequalificatoinApiConstants.groupIdParamName);
         final Long agencyId = command.longValueOfParameterNamed(PrequalificatoinApiConstants.agencyIdParamName);
@@ -223,6 +226,8 @@ public class PrequalificationWritePlatformServiceImpl implements Prequalificatio
             if (facilitatorId != null) {
                 facilitator = this.appUserRepository.findById(facilitatorId).orElseThrow(() -> new UserNotFoundException(facilitatorId));
             }
+        } else if (agencyId != null) {
+            agency = this.agencyRepositoryWrapper.findOneWithNotFoundDetection(agencyId);
         }
 
         AppUser addedBy = this.context.getAuthenticatedUserIfPresent();
@@ -239,6 +244,7 @@ public class PrequalificationWritePlatformServiceImpl implements Prequalificatio
         prequalificationGroup.updatePrequalificationNumber(prequalificationNumberAsString);
         List<PrequalificationGroupMember> members = assembNewMembers(command, prequalificationGroup, addedBy);
         prequalificationGroup.updateMembers(members);
+        applySupervisionOfficeContext(prequalificationGroup, prequalificationType, agency, members);
         this.prequalificationGroupRepositoryWrapper.saveAndFlush(prequalificationGroup);
 
         PrequalificationStatusLog statusLog = PrequalificationStatusLog.fromJson(addedBy, PrequalificationStatus.PENDING.getValue(),
@@ -421,6 +427,8 @@ public class PrequalificationWritePlatformServiceImpl implements Prequalificatio
         PrequalificationGroup prequalificationGroup = prequalificationGroupRepositoryWrapper.findOneWithNotFoundDetection(groupId);
 
         this.dataValidator.validateUpdate(command.json());
+        validateNoDuplicateMemberDpi(command);
+        lockAndVerifyMembersNotModifiedConcurrently(prequalificationGroup);
 
         final Map<String, Object> changes = prequalificationGroup.update(command);
 
@@ -433,6 +441,7 @@ public class PrequalificationWritePlatformServiceImpl implements Prequalificatio
                     newAgency = this.agencyRepositoryWrapper.findOneWithNotFoundDetection(newValue);
                 }
                 prequalificationGroup.updateAgency(newAgency);
+                prequalificationGroup.updateSupervisionOfficeId(resolveSupervisionOfficeIdFromAgency(newAgency.getId()));
             }
 
             if (changes.containsKey(PrequalificatoinApiConstants.centerIdParamName)) {
@@ -491,6 +500,11 @@ public class PrequalificationWritePlatformServiceImpl implements Prequalificatio
         List<PrequalificationGroupMember> members = assembleMembersForUpdate(command, prequalificationGroup,
                 prequalificationGroup.getAddedBy());
         prequalificationGroup.updateMembers(members);
+        if (prequalificationGroup.isPrequalificationTypeIndividual() || prequalificationGroup.isPrequalificationTypePAE()) {
+            applySupervisionOfficeContext(prequalificationGroup,
+                    PrequalificationType.fromInt(prequalificationGroup.getPrequalificationType()), prequalificationGroup.getAgency(),
+                    members);
+        }
         this.prequalificationGroupRepositoryWrapper.saveAndFlush(prequalificationGroup);
 
         return new CommandProcessingResultBuilder() //
@@ -596,6 +610,50 @@ public class PrequalificationWritePlatformServiceImpl implements Prequalificatio
                 .withCommandId(command.commandId()) //
                 .withResourceIdAsString(memberId.toString()) //
                 .build();
+    }
+
+    /**
+     * Rechaza la solicitud si el mismo DPI viene más de una vez en la lista de integrantes.
+     */
+    private void validateNoDuplicateMemberDpi(JsonCommand command) {
+        final JsonArray groupMembers = command.arrayOfParameterNamed(PrequalificatoinApiConstants.membersParamName);
+        if (ObjectUtils.isEmpty(groupMembers)) {
+            return;
+        }
+        final Set<String> dpis = new HashSet<>();
+        for (JsonElement memberElement : groupMembers) {
+            final JsonElement dpiElement = memberElement.getAsJsonObject().get(PrequalificatoinApiConstants.memberDpiParamName);
+            if (dpiElement == null || dpiElement.isJsonNull() || StringUtils.isBlank(dpiElement.getAsString())) {
+                continue;
+            }
+            final String dpi = dpiElement.getAsString().trim();
+            if (!dpis.add(dpi)) {
+                throw new GeneralPlatformDomainRuleException("error.msg.prequalification.member.duplicate.dpi",
+                        "El DPI " + dpi + " está repetido en los integrantes de la precalificación.", dpi);
+            }
+        }
+    }
+
+    /**
+     * Serializa las ediciones concurrentes de una misma precalificación (por ejemplo, un doble clic con la red lenta).
+     * La segunda petición espera el bloqueo de la fila hasta que la primera confirma; si para entonces los integrantes
+     * ya no son los que esta transacción cargó, se rechaza en lugar de volver a insertar los integrantes nuevos.
+     */
+    private void lockAndVerifyMembersNotModifiedConcurrently(PrequalificationGroup prequalificationGroup) {
+        final Long groupId = prequalificationGroup.getId();
+        this.jdbcTemplate.queryForObject("SELECT id FROM m_prequalification_group WHERE id = ? FOR UPDATE", Long.class, groupId);
+
+        // Lectura con bloqueo: ve lo último confirmado aunque la transacción tenga una vista anterior (REPEATABLE READ)
+        final Set<Long> committedMemberIds = new HashSet<>(this.jdbcTemplate
+                .queryForList("SELECT id FROM m_prequalification_group_members WHERE group_id = ? FOR UPDATE", Long.class, groupId));
+        final Set<Long> loadedMemberIds = new HashSet<>();
+        if (prequalificationGroup.getMembers() != null) {
+            prequalificationGroup.getMembers().forEach(member -> loadedMemberIds.add(member.getId()));
+        }
+        if (!committedMemberIds.equals(loadedMemberIds)) {
+            throw new GeneralPlatformDomainRuleException("error.msg.prequalification.modified.concurrently", "La precalificación " + groupId
+                    + " fue modificada por otra operación al mismo tiempo. Recargue la pantalla e intente de nuevo.", groupId);
+        }
     }
 
     private List<PrequalificationGroupMember> assembleMembersForUpdate(JsonCommand command, PrequalificationGroup prequalificationGroup,
@@ -1709,6 +1767,75 @@ public class PrequalificationWritePlatformServiceImpl implements Prequalificatio
         loanApplicationWritePlatformService.modifyApplication(loanId, jsonCommand);
     }
 
+    private void applySupervisionOfficeContext(final PrequalificationGroup prequalificationGroup,
+            final PrequalificationType prequalificationType, final Agency agency, final List<PrequalificationGroupMember> members) {
+        if (PrequalificationType.GROUP.equals(prequalificationType)) {
+            if (agency != null) {
+                prequalificationGroup.updateSupervisionOfficeId(resolveSupervisionOfficeIdFromAgency(agency.getId()));
+            }
+            return;
+        }
+        if (PrequalificationType.INDIVIDUAL.equals(prequalificationType) || PrequalificationType.PAE.equals(prequalificationType)) {
+            if (members == null || members.isEmpty()) {
+                return;
+            }
+            final String memberDpi = members.get(0).getDpi();
+            if (StringUtils.isBlank(memberDpi)) {
+                return;
+            }
+            final MemberOfficeContext memberOfficeContext = resolveMemberOfficeContext(memberDpi);
+            if (memberOfficeContext != null && memberOfficeContext.supervisionOfficeId() != null) {
+                prequalificationGroup.updateSupervisionOfficeId(memberOfficeContext.supervisionOfficeId());
+                if (prequalificationGroup.getAgency() == null && memberOfficeContext.agencyId() != null) {
+                    prequalificationGroup
+                            .updateAgency(this.agencyRepositoryWrapper.findOneWithNotFoundDetection(memberOfficeContext.agencyId()));
+                }
+            } else if (prequalificationGroup.getAgency() != null) {
+                // Member without center/portfolio supervision: fall back to the selected agency's office
+                prequalificationGroup
+                        .updateSupervisionOfficeId(resolveSupervisionOfficeIdFromAgency(prequalificationGroup.getAgency().getId()));
+            }
+        }
+    }
+
+    /**
+     * Resolves the office the agency's users work in (m_supervision.linked_office_id, e.g. agency 14 Chicacao -> office
+     * 21), falling back to the agency's region (m_agency.linked_office_id) when the agency has no supervision
+     * configured. The prequalification list filters by office hierarchy, so a sibling office of another agency would
+     * hide the record.
+     */
+    private Long resolveSupervisionOfficeIdFromAgency(final Long agencyId) {
+        if (agencyId == null) {
+            return null;
+        }
+        final List<Long> officeIds = this.jdbcTemplate.queryForList("""
+                SELECT COALESCE(
+                    (SELECT MIN(ms.linked_office_id) FROM m_supervision ms WHERE ms.agency_id = ma.id),
+                    ma.linked_office_id)
+                FROM m_agency ma
+                WHERE ma.id = ?
+                """, Long.class, agencyId);
+        return officeIds.isEmpty() ? null : officeIds.get(0);
+    }
+
+    private MemberOfficeContext resolveMemberOfficeContext(final String dpi) {
+        if (StringUtils.isBlank(dpi)) {
+            return null;
+        }
+        final List<MemberOfficeContext> contexts = this.jdbcTemplate.query("""
+                SELECT MIN(ms.agency_id) AS agency_id, MIN(ms.linked_office_id) AS supervision_office_id
+                FROM m_client mc
+                INNER JOIN m_group_client mgc ON mgc.client_id = mc.id
+                INNER JOIN m_group mg ON mg.id = mgc.group_id
+                INNER JOIN m_group center ON center.id = mg.parent_id
+                INNER JOIN m_portfolio mp ON mp.id = center.portfolio_id
+                INNER JOIN m_supervision ms ON ms.id = mp.supervision_id
+                WHERE mc.dpi = ?
+                """, (rs, rowNum) -> new MemberOfficeContext(JdbcSupport.getLong(rs, "agency_id"),
+                JdbcSupport.getLong(rs, "supervision_office_id")), dpi);
+        return contexts.isEmpty() ? null : contexts.get(0);
+    }
+
     @Override
     public void addExceptionCommentsToPrequalification(Long groupId, String comment, String description) {
         PrequalificationGroup prequalificationGroup = this.prequalificationGroupRepositoryWrapper.findOneWithNotFoundDetection(groupId);
@@ -1732,6 +1859,9 @@ public class PrequalificationWritePlatformServiceImpl implements Prequalificatio
         PrequalificationStatusLog statusLog = PrequalificationStatusLog.fromJson(addedBy, fromStatus, toStatus, comment,
                 prequalificationGroup, null, null, isException);
         this.preQualificationLogRepository.saveAndFlush(statusLog);
+    }
+
+    private record MemberOfficeContext(Long agencyId, Long supervisionOfficeId) {
     }
 
 }
