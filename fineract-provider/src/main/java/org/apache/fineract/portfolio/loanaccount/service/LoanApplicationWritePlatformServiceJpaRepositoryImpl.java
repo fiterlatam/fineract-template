@@ -447,6 +447,8 @@ public class LoanApplicationWritePlatformServiceJpaRepositoryImpl implements Loa
 
             final Loan newLoanApplication = this.loanAssembler.assembleFrom(command);
 
+            validateNoOpenLoanForSamePrequalification(clientId, newLoanApplication.getPrequalificationGroup());
+
             checkForProductMixRestrictions(newLoanApplication);
 
             validateSubmittedOnDate(newLoanApplication);
@@ -3231,6 +3233,31 @@ public class LoanApplicationWritePlatformServiceJpaRepositoryImpl implements Loa
             user = this.context.getAuthenticatedUserIfPresent();
         }
         return user;
+    }
+
+    /**
+     * FB-1073: avoid duplicate loan applications for the same client and prequalification (e.g. double click on save).
+     * The prequalification row is locked first so that concurrent requests are processed one after another and the
+     * second one sees the loan created by the first.
+     */
+    private void validateNoOpenLoanForSamePrequalification(final Long clientId, final PrequalificationGroup prequalificationGroup) {
+        if (clientId == null || prequalificationGroup == null || prequalificationGroup.getId() == null) {
+            return;
+        }
+        final Long prequalificationId = prequalificationGroup.getId();
+        this.jdbcTemplate.queryForObject("SELECT id FROM m_prequalification_group WHERE id = ? FOR UPDATE", Long.class, prequalificationId);
+        // Locking read: with REPEATABLE READ a plain SELECT would use the transaction snapshot and miss the loan just
+        // committed by the request that held the lock.
+        final Long openLoans = this.jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM m_loan WHERE client_id = ? AND prequalification_id = ? AND loan_status_id IN (?, ?, ?) FOR UPDATE",
+                Long.class, clientId, prequalificationId, LoanStatus.SUBMITTED_AND_PENDING_APPROVAL.getValue(),
+                LoanStatus.APPROVED.getValue(), LoanStatus.ACTIVE.getValue());
+        if (openLoans != null && openLoans > 0) {
+            throw new GeneralPlatformDomainRuleException("error.msg.loan.client.already.has.loan.for.prequalification",
+                    "El cliente ya tiene una solicitud de crédito para la precalificación "
+                            + prequalificationGroup.getPrequalificationNumber(),
+                    clientId, prequalificationGroup.getPrequalificationNumber());
+        }
     }
 
     private void officeSpecificLoanProductValidation(final Long productId, final Long officeId) {
