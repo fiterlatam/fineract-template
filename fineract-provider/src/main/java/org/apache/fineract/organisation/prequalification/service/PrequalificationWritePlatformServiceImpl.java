@@ -1902,6 +1902,15 @@ public class PrequalificationWritePlatformServiceImpl implements Prequalificatio
         AppUser addedBy = this.context.getAuthenticatedUserIfPresent();
         PrequalificationStatusLog statusLog = PrequalificationStatusLog.fromJson(addedBy, fromStatus, toStatus, comment,
                 prequalificationGroup, null, null, isException);
+        // E1-10: el comentario crea un registro nuevo del estado actual; la asignación vive en el último registro del estado,
+        // así que se hereda el usuario asignado y el subestado del registro vigente para que comentar no libere el caso
+        final List<PrequalificationStatusLog> currentStatusLogs = this.preQualificationLogRepository
+                .groupStatusLogs(prequalificationGroup.getStatus(), prequalificationGroup);
+        if (!currentStatusLogs.isEmpty()) {
+            final PrequalificationStatusLog currentLog = currentStatusLogs.get(0);
+            statusLog.updateAssignedTo(currentLog.getAssignedTo());
+            statusLog.updateSubStatus(currentLog.getSubStatus());
+        }
         this.preQualificationLogRepository.saveAndFlush(statusLog);
     }
 
