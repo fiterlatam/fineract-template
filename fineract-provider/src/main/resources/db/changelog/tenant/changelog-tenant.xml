@@ -209,4 +209,5 @@
     <include file="parts/PUE_2026_09_07_INSERT_COMMITTEE_APPROVAL_LIMITS.xml" relativeToChangelogFile="true"/>
     <include file="parts/PUE_2026_09_29_ADD_PLAN_NEGOCIO_COLUMNS_P_SOLICITANTE.xml" relativeToChangelogFile="true"/>
     <include file="parts/PUE_2026_12_03_ADD_RECORD_CREDITICIO_PDA_P_FIADOR.xml" relativeToChangelogFile="true"/>
+    <include file="parts/PUE_2026_12_16_FIX_APPUSER_RESET_PASSWORD_AND_DPI.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

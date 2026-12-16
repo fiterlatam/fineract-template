@@ -143,7 +143,8 @@ public class AppUser extends AbstractPersistableCustom implements PlatformUser {
         final String username = command.stringValueOfParameterNamed("username");
         String password = command.stringValueOfParameterNamed("password");
         final Boolean sendPasswordToEmail = command.booleanObjectValueOfParameterNamed("sendPasswordToEmail");
-        final String userDpi = command.stringValueOfParameterNamed("userDpi");
+        // user_dpi es único: sin DPI se guarda NULL (no ''), para que varios usuarios sin DPI no choquen con el índice
+        final String userDpi = StringUtils.trimToNull(command.stringValueOfParameterNamedAllowingNull("userDpi"));
 
         if (sendPasswordToEmail) {
             password = new RandomPasswordGenerator(13).generate();
@@ -208,6 +209,8 @@ public class AppUser extends AbstractPersistableCustom implements PlatformUser {
         this.isSelfServiceUser = isSelfServiceUser;
         this.appUserClientMappings = createAppUserClientMappings(clients);
         this.cannotChangePassword = cannotChangePassword;
+        // Un usuario nuevo no requiere restablecer contraseña; sin esto la columna queda en NULL y el login falla (500)
+        this.resetPassword = Boolean.FALSE;
     }
 
     public EnumOptionData organisationalRoleData() {
@@ -358,8 +361,8 @@ public class AppUser extends AbstractPersistableCustom implements PlatformUser {
 
         final String userDpi = "userDpi";
         if (command.hasParameter(userDpi)) {
-            if (command.isChangeInStringParameterNamed(userDpi, this.userDpi)) {
-                final String newValue = command.stringValueOfParameterNamed(userDpi);
+            final String newValue = StringUtils.trimToNull(command.stringValueOfParameterNamedAllowingNull(userDpi));
+            if (!StringUtils.equals(newValue, StringUtils.trimToNull(this.userDpi))) {
                 actualChanges.put(userDpi, newValue);
                 this.userDpi = newValue;
             }
@@ -764,7 +767,8 @@ public class AppUser extends AbstractPersistableCustom implements PlatformUser {
     }
 
     public boolean resetPassword() {
-        return resetPassword;
+        // NULL (usuarios creados antes de la corrección) equivale a "no requiere restablecer"
+        return Boolean.TRUE.equals(resetPassword);
     }
 
     public void updateResetPassword(boolean resetPassword) {
