@@ -211,4 +211,5 @@
     <include file="parts/PUE_2026_12_03_ADD_RECORD_CREDITICIO_PDA_P_FIADOR.xml" relativeToChangelogFile="true"/>
     <include file="parts/PUE_2026_12_16_FIX_APPUSER_RESET_PASSWORD_AND_DPI.xml" relativeToChangelogFile="true"/>
     <include file="parts/PUE_2026_12_16_ADD_CREATED_AT_PREQUALIFICATION_STATUS_LOG.xml" relativeToChangelogFile="true"/>
+    <include file="parts/PUE_2026_12_16_ADD_CREATEDBY_DOCUMENT.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

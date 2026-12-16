@@ -30,6 +30,7 @@ import org.apache.fineract.infrastructure.documentmanagement.data.DocumentData;
 import org.apache.fineract.infrastructure.documentmanagement.data.FileData;
 import org.apache.fineract.infrastructure.documentmanagement.exception.DocumentNotFoundException;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.useradministration.domain.AppUser;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -46,14 +47,19 @@ public class DocumentReadPlatformServiceImpl implements DocumentReadPlatformServ
     @Override
     public Collection<DocumentData> retrieveAllDocuments(final String entityType, final Long entityId) {
 
-        this.context.authenticatedUser();
+        final AppUser currentUser = this.context.authenticatedUser();
 
         // TODO verify if the entities are valid and a user
         // has data
         // scope for the particular entities
         final DocumentMapper mapper = new DocumentMapper(true, true);
         final String sql = "select " + mapper.schema() + " order by d.id";
-        return this.jdbcTemplate.query(sql, mapper, new Object[] { entityType, entityId }); // NOSONAR
+        final Collection<DocumentData> documents = this.jdbcTemplate.query(sql, mapper, new Object[] { entityType, entityId }); // NOSONAR
+        // E1-18/E1-19: indica a la pantalla si el usuario actual puede eliminar cada documento
+        for (final DocumentData document : documents) {
+            document.setCanDelete(DocumentDeletePolicy.canDelete(entityType, document.getCreatedById(), currentUser));
+        }
+        return documents;
     }
 
     @Override
@@ -101,7 +107,7 @@ public class DocumentReadPlatformServiceImpl implements DocumentReadPlatformServ
                     cvdt.code_value as documentTypeValue, cvdp.code_value as documentPurposeValue,
                     d.document_type as documentTypeId, d.document_purpose as guaranteeNo,
                     d.description as description, d.location as location, d.storage_type_enum as storageType,
-                    d.document_meta_data as documentMetaData
+                    d.document_meta_data as documentMetaData, d.createdby_id as createdById
                     from m_document d  left join m_code_value cvdt on d.document_type = cvdt.id
                     left join m_code_value cvdp on d.document_purpose = cvdp.id
                     where d.parent_entity_type=? and d.parent_entity_id=?""";
@@ -131,8 +137,11 @@ public class DocumentReadPlatformServiceImpl implements DocumentReadPlatformServ
             if (!this.hideStorageType) {
                 storageType = rs.getInt("storageType");
             }
-            return new DocumentData(id, parentEntityType, parentEntityId, name, fileName, fileSize, fileType, description, location,
-                    storageType, documentTypeValue, documentPurposeValue, dateCreated, documentMetaData, documentTypeId, guaranteeNo);
+            final DocumentData data = new DocumentData(id, parentEntityType, parentEntityId, name, fileName, fileSize, fileType,
+                    description, location, storageType, documentTypeValue, documentPurposeValue, dateCreated, documentMetaData,
+                    documentTypeId, guaranteeNo);
+            data.setCreatedById(JdbcSupport.getLong(rs, "createdById"));
+            return data;
         }
     }
 }

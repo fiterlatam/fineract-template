@@ -45,6 +45,9 @@ public class DocumentData {
     private final String guaranteeNo;
     private final LocalDate dateCreated;
     private final String documentMetaData;
+    // E1-18/E1-19: usuario que cargó el documento y si el usuario actual puede eliminarlo
+    private Long createdById;
+    private Boolean canDelete;
 
     public DocumentData(final Long id, final String parentEntityType, final Long parentEntityId, final String name, final String fileName,
             final Long size, final String type, final String description, final String location, final Integer storageType,
@@ -113,5 +116,17 @@ public class DocumentData {
 
     public Long getSize() {
         return this.size;
+    }
+
+    public Long getCreatedById() {
+        return this.createdById;
+    }
+
+    public void setCreatedById(final Long createdById) {
+        this.createdById = createdById;
+    }
+
+    public void setCanDelete(final Boolean canDelete) {
+        this.canDelete = canDelete;
     }
 }
