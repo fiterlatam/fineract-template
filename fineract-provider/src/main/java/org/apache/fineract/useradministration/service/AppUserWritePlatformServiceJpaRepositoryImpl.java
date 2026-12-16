@@ -514,6 +514,13 @@ public class AppUserWritePlatformServiceJpaRepositoryImpl implements AppUserWrit
                     username);
         }
 
+        // DPI duplicado (índice único de m_appuser.user_dpi); igual que arriba, depende del nombre del índice
+        if (realCause.getMessage().contains("user_dpi")) {
+            final String userDpi = command.stringValueOfParameterNamed("userDpi");
+            return new PlatformDataIntegrityException("error.msg.user.duplicate.dpi", "User with DPI " + userDpi + " already exists.",
+                    "userDpi", userDpi);
+        }
+
         // TODO: this needs to be fixed. The error condition should be independent from the underlying message and
         // naming
         // of the constraint

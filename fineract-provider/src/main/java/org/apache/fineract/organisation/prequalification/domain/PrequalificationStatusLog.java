@@ -19,6 +19,7 @@
 package org.apache.fineract.organisation.prequalification.domain;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import javax.persistence.Column;
 import javax.persistence.Entity;
 import javax.persistence.JoinColumn;
@@ -54,6 +55,10 @@ public class PrequalificationStatusLog extends AbstractPersistableCustom impleme
     @Column(name = "date_created", nullable = false)
     private LocalDate dateCreated;
 
+    // E1-21/E1-22: fecha y hora del movimiento (date_created solo guarda la fecha)
+    @Column(name = "created_at")
+    private LocalDateTime createdAt;
+
     @Column(name = "comments", nullable = false)
     private String comments;
 
@@ -82,6 +87,7 @@ public class PrequalificationStatusLog extends AbstractPersistableCustom impleme
     private PrequalificationStatusLog(final AppUser appUser, final Integer fromStatus, final Integer toStatus, final String comments,
             final PrequalificationGroup group, final CodeValue reasonCode, final Boolean withExceptions) {
         this.dateCreated = DateUtils.getLocalDateOfTenant();
+        this.createdAt = DateUtils.getLocalDateTimeOfTenant();
         this.fromStatus = fromStatus;
         this.toStatus = toStatus;
         this.prequalificationGroup = group;
@@ -94,6 +100,7 @@ public class PrequalificationStatusLog extends AbstractPersistableCustom impleme
     private PrequalificationStatusLog(final AppUser appUser, final Integer fromStatus, final Integer toStatus, final String comments,
             final PrequalificationGroup group, final CodeValue reasonCode, final Boolean withExceptions, Boolean exception) {
         this.dateCreated = DateUtils.getLocalDateOfTenant();
+        this.createdAt = DateUtils.getLocalDateTimeOfTenant();
         this.fromStatus = fromStatus;
         this.toStatus = toStatus;
         this.prequalificationGroup = group;
@@ -142,6 +149,7 @@ public class PrequalificationStatusLog extends AbstractPersistableCustom impleme
         copy.assignedTo = this.assignedTo;
 
         copy.dateCreated = DateUtils.getBusinessLocalDate();
+        copy.createdAt = DateUtils.getLocalDateTimeOfTenant();
 
         return copy;
     }

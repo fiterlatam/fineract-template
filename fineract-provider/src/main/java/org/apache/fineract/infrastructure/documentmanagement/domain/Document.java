@@ -69,6 +69,9 @@ public class Document extends AbstractPersistableCustom {
     @Column(name = "document_meta_data", columnDefinition = "TEXT")
     private String metaData;
 
+    @Column(name = "createdby_id")
+    private Long createdById;
+
     public Document() {}
 
     public static Document createNew(final String parentEntityType, final Long parentEntityId, final String name, final String fileName,
@@ -210,5 +213,13 @@ public class Document extends AbstractPersistableCustom {
 
     public void setDateCreated(LocalDateTime dateCreated) {
         this.dateCreated = dateCreated;
+    }
+
+    public Long getCreatedById() {
+        return this.createdById;
+    }
+
+    public void setCreatedById(final Long createdById) {
+        this.createdById = createdById;
     }
 }

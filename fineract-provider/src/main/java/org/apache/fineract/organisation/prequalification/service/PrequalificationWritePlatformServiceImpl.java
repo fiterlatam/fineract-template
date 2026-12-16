@@ -138,6 +138,9 @@ import org.springframework.stereotype.Service;
 public class PrequalificationWritePlatformServiceImpl implements PrequalificationWritePlatformService {
 
     private static final Logger LOG = LoggerFactory.getLogger(ClientChargeWritePlatformServiceJpaRepositoryImpl.class);
+    // Acciones de comité que solo puede ejecutar un miembro del comité del estado actual (ver assertCommitteeMember)
+    private static final Set<String> COMMITTEE_ACTIONS = Set.of("recommendCommittee", "approveCommittee", "sendToRenegotiation",
+            "rejectanalysis");
 
     private final PlatformSecurityContext context;
     private final PrequalificationDataValidator dataValidator;
@@ -1085,6 +1088,7 @@ public class PrequalificationWritePlatformServiceImpl implements Prequalificatio
         final PrequalificationGroup prequalificationGroup = this.prequalificationGroupRepositoryWrapper
                 .findOneWithNotFoundDetection(entityId);
         assertPrequalificationOpen(prequalificationGroup);
+        assertCommitteeMember(prequalificationGroup, action, addedBy);
         Integer fromStatus = prequalificationGroup.getStatus();
         if (action.equals("sendtoagency")) {
             return sendToAgency(entityId, command);
@@ -1670,6 +1674,46 @@ public class PrequalificationWritePlatformServiceImpl implements Prequalificatio
         }
     }
 
+    // E1-15/E1-16: en precalificaciones PAE, solo un miembro del comité que corresponde al estado actual puede resolver en
+    // ese comité (recomendar, aprobar, renegociar o rechazar). Evita que un usuario apruebe un nivel que no es el suyo
+    // porque la bandeja de su comité también muestra los casos del nivel inferior. Los superusuarios quedan exentos.
+    private void assertCommitteeMember(final PrequalificationGroup prequalificationGroup, final String action, final AppUser appUser) {
+        if (action == null || !COMMITTEE_ACTIONS.contains(action) || !prequalificationGroup.isPrequalificationTypePAE()
+                || !appUser.hasNotPermissionForAnyOf("ALL_FUNCTIONS")) {
+            return;
+        }
+        final String committee = resolveCommitteeOfStatus(PrequalificationStatus.fromInt(prequalificationGroup.getStatus()));
+        if (committee == null) {
+            return;
+        }
+        final Integer memberships = this.jdbcTemplate.queryForObject("""
+                SELECT COUNT(*)
+                FROM m_committee_user cu
+                INNER JOIN m_code_value cv ON cv.id = cu.committee_id
+                INNER JOIN m_code c ON c.id = cv.code_id AND c.code_name = 'Committees'
+                WHERE cu.user_id = ? AND cv.code_value = ?
+                """, Integer.class, appUser.getId(), committee);
+        if (memberships == null || memberships == 0) {
+            throw new GeneralPlatformDomainRuleException("error.msg.prequalification.user.not.committee.member",
+                    "El usuario " + appUser.getUsername() + " no pertenece al comité " + committee
+                            + ", que debe resolver la precalificación " + prequalificationGroup.getPrequalificationNumber() + ".",
+                    appUser.getUsername(), committee, prequalificationGroup.getId());
+        }
+    }
+
+    private static String resolveCommitteeOfStatus(final PrequalificationStatus status) {
+        if (status == null) {
+            return null;
+        }
+        return switch (status) {
+            case PRE_COMMITTEE_A_PENDING_APPROVAL, PRE_COMMITTEE_A_PENDING_APPROVAL_WITH_EXCEPTIONS -> "A";
+            case PRE_COMMITTEE_B_PENDING_APPROVAL, PRE_COMMITTEE_B_PENDING_APPROVAL_WITH_EXCEPTIONS -> "B";
+            case PRE_COMMITTEE_C_PENDING_APPROVAL, PRE_COMMITTEE_C_PENDING_APPROVAL_WITH_EXCEPTIONS -> "C";
+            case PRE_COMMITTEE_D_PENDING_APPROVAL, PRE_COMMITTEE_D_PENDING_APPROVAL_WITH_EXCEPTIONS -> "D";
+            default -> null;
+        };
+    }
+
     private boolean notSameGroup(Integer fromStatus, Integer committeeRequired) {
         String fromPrequal = PrequalificationStatus.fromInt(fromStatus).toString();
         String toPrequal = PrequalificationStatus.fromInt(committeeRequired).toString();
@@ -1858,6 +1902,15 @@ public class PrequalificationWritePlatformServiceImpl implements Prequalificatio
         AppUser addedBy = this.context.getAuthenticatedUserIfPresent();
         PrequalificationStatusLog statusLog = PrequalificationStatusLog.fromJson(addedBy, fromStatus, toStatus, comment,
                 prequalificationGroup, null, null, isException);
+        // E1-10: el comentario crea un registro nuevo del estado actual; la asignación vive en el último registro del estado,
+        // así que se hereda el usuario asignado y el subestado del registro vigente para que comentar no libere el caso
+        final List<PrequalificationStatusLog> currentStatusLogs = this.preQualificationLogRepository
+                .groupStatusLogs(prequalificationGroup.getStatus(), prequalificationGroup);
+        if (!currentStatusLogs.isEmpty()) {
+            final PrequalificationStatusLog currentLog = currentStatusLogs.get(0);
+            statusLog.updateAssignedTo(currentLog.getAssignedTo());
+            statusLog.updateSubStatus(currentLog.getSubStatus());
+        }
         this.preQualificationLogRepository.saveAndFlush(statusLog);
     }
 

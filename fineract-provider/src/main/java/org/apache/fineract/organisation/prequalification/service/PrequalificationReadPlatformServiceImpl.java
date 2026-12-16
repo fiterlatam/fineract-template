@@ -24,13 +24,16 @@ import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
@@ -472,12 +475,13 @@ public class PrequalificationReadPlatformServiceImpl implements Prequalification
     private String buildSqlStringFromBlacklistCriteria(final SearchParameters searchParameters, List<Object> paramList, boolean isGroup) {
 
         AppUser appUser = this.context.authenticatedUser();
-        String committeeQuery = "select committee_id from m_committee_user where user_id = ? order by committee_id asc limit 1";
+        // E1-15: un usuario puede pertenecer a varios comités; la bandeja muestra los casos de todos ellos (antes solo el de id menor)
+        String committeeQuery = "select committee_id from m_committee_user where user_id = ? order by committee_id asc";
         final List<Long> committeeIdList = this.jdbcTemplate.queryForList(committeeQuery, Long.class, appUser.getId());
 
-        CodeValueData committeeValueData = null;
-        if (!committeeIdList.isEmpty()) {
-            committeeValueData = this.codeValueReadPlatformService.retrieveCodeValue(committeeIdList.get(0));
+        final List<CodeValueData> committeeValues = new ArrayList<>();
+        for (final Long committeeId : committeeIdList) {
+            committeeValues.add(this.codeValueReadPlatformService.retrieveCodeValue(committeeId));
         }
         String sqlSearch = searchParameters.getSqlSearch();
         final Long officeId = searchParameters.getOfficeId();
@@ -580,7 +584,7 @@ public class PrequalificationReadPlatformServiceImpl implements Prequalification
                         + ") ";
             } else if (type.equals("committeeapprovals")) {
 
-                if (committeeValueData == null) {
+                if (committeeValues.isEmpty()) {
                     extraCriteria += " and g.status IN( " + PrequalificationStatus.PRE_COMMITTEE_D_PENDING_APPROVAL.getValue().toString()
                             + ", " + PrequalificationStatus.PRE_COMMITTEE_C_PENDING_APPROVAL.getValue().toString() + ", "
                             + PrequalificationStatus.PRE_COMMITTEE_B_PENDING_APPROVAL.getValue().toString() + ", "
@@ -590,7 +594,11 @@ public class PrequalificationReadPlatformServiceImpl implements Prequalification
                             + PrequalificationStatus.PRE_COMMITTEE_A_PENDING_APPROVAL_WITH_EXCEPTIONS.getValue().toString() + ", "
                             + PrequalificationStatus.PRE_COMMITTEE_A_PENDING_APPROVAL.getValue().toString() + ") ";
                 } else {
-                    extraCriteria += " and g.status IN( " + resolveCommitteeGroupStatus(committeeValueData) + ") ";
+                    final Set<String> committeeStatuses = new LinkedHashSet<>();
+                    for (final CodeValueData committeeValue : committeeValues) {
+                        committeeStatuses.addAll(Arrays.asList(resolveCommitteeGroupStatus(committeeValue).split(",\\s*")));
+                    }
+                    extraCriteria += " and g.status IN( " + String.join(", ", committeeStatuses) + ") ";
                 }
             } else if (type.equals("renegotiations")) {
                 extraCriteria += " and g.status IN( " + PrequalificationStatus.RENEGOTIATION_AGENCY_LEAD.getValue().toString() + ") ";

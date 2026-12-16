@@ -33,6 +33,7 @@ import org.apache.fineract.infrastructure.documentmanagement.exception.ContentMa
 import org.apache.fineract.infrastructure.documentmanagement.exception.DocumentNotFoundException;
 import org.apache.fineract.infrastructure.documentmanagement.exception.InvalidEntityTypeForDocumentManagementException;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.useradministration.domain.AppUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -62,7 +63,7 @@ public class DocumentWritePlatformServiceJpaRepositoryImpl implements DocumentWr
     @Override
     public Long createDocument(final DocumentCommand documentCommand, final InputStream inputStream) {
         try {
-            this.context.authenticatedUser();
+            final AppUser currentUser = this.context.authenticatedUser();
 
             final DocumentCommandValidator validator = new DocumentCommandValidator(documentCommand);
 
@@ -78,6 +79,8 @@ public class DocumentWritePlatformServiceJpaRepositoryImpl implements DocumentWr
                     documentCommand.getName(), documentCommand.getFileName(), documentCommand.getSize(), documentCommand.getType(),
                     documentCommand.getDescription(), fileLocation, contentRepository.getStorageType(), documentCommand.getDocumentType(),
                     documentCommand.getDocumentPurpose(), documentCommand.getDateCreated(), documentCommand.getMetaData());
+            // E1-18/E1-19: se registra quién cargó el documento
+            document.setCreatedById(currentUser.getId());
 
             this.documentRepository.saveAndFlush(document);
 
@@ -161,18 +164,43 @@ public class DocumentWritePlatformServiceJpaRepositoryImpl implements DocumentWr
     @Transactional
     @Override
     public CommandProcessingResult deleteDocument(final DocumentCommand documentCommand) {
-        this.context.authenticatedUser();
+        final AppUser currentUser = this.context.authenticatedUser();
 
         validateParentEntityType(documentCommand);
-        // TODO: Check document is present under this entity Id
         final Document document = this.documentRepository.findById(documentCommand.getId())
                 .orElseThrow(() -> new DocumentNotFoundException(documentCommand.getParentEntityType(), documentCommand.getParentEntityId(),
                         documentCommand.getId()));
+        if (DocumentDeletePolicy.isOwnerRestricted(document.getParentEntityType())) {
+            // E1-19: el documento debe pertenecer a la entidad indicada en la URL
+            if (!belongsToEntity(document, documentCommand)) {
+                throw new DocumentNotFoundException(documentCommand.getParentEntityType(), documentCommand.getParentEntityId(),
+                        documentCommand.getId());
+            }
+            // E1-18/E1-19: solo quien cargó el documento, o quien tenga DELETE_DOCUMENT, puede eliminarlo
+            if (!DocumentDeletePolicy.canDelete(document.getParentEntityType(), document.getCreatedById(), currentUser)) {
+                throw new GeneralPlatformDomainRuleException("error.msg.document.delete.not.owner",
+                        "Only the user who uploaded the document can delete it", document.getId());
+            }
+        }
         this.documentRepository.delete(document);
 
         final ContentRepository contentRepository = this.contentRepositoryFactory.getRepository(document.storageType());
         contentRepository.deleteFile(document.getLocation());
         return new CommandProcessingResult(document.getId());
+    }
+
+    private static boolean belongsToEntity(final Document document, final DocumentCommand documentCommand) {
+        if (document.getParentEntityId() == null || !document.getParentEntityId().equals(documentCommand.getParentEntityId())) {
+            return false;
+        }
+        final String documentType = document.getParentEntityType();
+        final String requestType = documentCommand.getParentEntityType();
+        if (documentType == null || requestType == null) {
+            return false;
+        }
+        // La vista del crédito elimina los documentos PAE por /loans/{loanId}/documents/{id}
+        return documentType.equalsIgnoreCase(requestType) || (DocumentManagementEntity.PAELOANDOCS.name().equalsIgnoreCase(documentType)
+                && DocumentManagementEntity.LOANS.name().equalsIgnoreCase(requestType));
     }
 
     private void validateParentEntityType(final DocumentCommand documentCommand) {

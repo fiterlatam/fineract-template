@@ -69,11 +69,13 @@ public class ResolutionCommiteeReport {
     public byte[] generatePdf(String json) {
         JsonObject object = JsonParser.parseString(json).getAsJsonObject();
         Long loanId = object.get("R_loanId").getAsLong();
-        List<Map<String, Object>> data = retrieveData(loanId, object.get("R_prequalificationId").getAsLong());
-        return generate(data, loanId);
+        final Long prequalificationId = object.get("R_prequalificationId").getAsLong();
+        List<Map<String, Object>> data = retrieveData(loanId, prequalificationId);
+        List<Map<String, Object>> decisions = retrieveCommitteeDecisions(prequalificationId);
+        return generate(data, decisions, loanId);
     }
 
-    private byte[] generate(List<Map<String, Object>> data, Long loanId) {
+    private byte[] generate(List<Map<String, Object>> data, List<Map<String, Object>> decisions, Long loanId) {
 
         Document document = new Document(PageSize.A4, 36, 36, 36, 36);
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
@@ -283,7 +285,7 @@ public class ResolutionCommiteeReport {
             document.add(titleTableThree);
             document.add(Chunk.NEWLINE);
 
-            for (Map<String, Object> item : data) {
+            for (Map<String, Object> item : decisions) {
 
                 PdfPTable logsTable = new PdfPTable(4);
                 logsTable.setWidthPercentage(100);
@@ -298,6 +300,8 @@ public class ResolutionCommiteeReport {
                 addStyledCell(logsTable, item.get("updatedBy"), valueFont, LIGHT_GRAY, 3);
                 addStyledCell(logsTable, columNames.get("logDate"), labelFont, LIGHT_GRAY, 1);
                 addStyledCell(logsTable, item.get("logDate"), valueFont, LIGHT_GRAY, 3);
+                addStyledCell(logsTable, columNames.getOrDefault("decision", "Decisión"), labelFont, LIGHT_GRAY, 1);
+                addStyledCell(logsTable, item.get("decision"), valueFont, LIGHT_GRAY, 3);
 
                 document.add(logsTable);
             }
@@ -384,7 +388,7 @@ public class ResolutionCommiteeReport {
                 				END AS program,
                                 cv_sol.code_value as sector,
                                 cv_sol_fd.code_value as formalizationDocument,
-                                (select date_created from m_prequalification_status_log where prequalification_id=? and to_status=900 order by date_created desc limit 1 ) as approvalDate,
+                                (select CASE WHEN created_at IS NULL THEN DATE_FORMAT(date_created,'%d/%m/%Y') ELSE DATE_FORMAT(created_at,'%d/%m/%Y %H:%i') END from m_prequalification_status_log where prequalification_id=? and to_status=900 order by id desc limit 1 ) as approvalDate,
                                 ml.annual_nominal_interest_rate,(lrs.equivalentAnnualRate / 12)*100 AS equivalentMonthlyRate,lrs.installmentAmount,
                                 (CASE
                                 WHEN ml.repayment_period_frequency_enum =0 then 'A diario'
@@ -438,17 +442,21 @@ public class ResolutionCommiteeReport {
                           (
                               SELECT GROUP_CONCAT(
                                   CONCAT(
-                                      DATE_FORMAT(psl2.date_created,'%d/%m/%Y %H:%i'),
+                                      CASE WHEN psl2.created_at IS NULL THEN DATE_FORMAT(psl2.date_created,'%d/%m/%Y')
+                                           ELSE DATE_FORMAT(psl2.created_at,'%d/%m/%Y %H:%i') END,
                                       ' - ',
+                                      COALESCE(CONCAT(cu.firstname, ' ', cu.lastname, ' (', cu.username, ')'), ''),
+                                      ': ',
                                       psl2.comments,
                                       ' (Excepción: ',
                                       CASE WHEN psl2.is_exception = 1 THEN 'SI' ELSE 'NO' END,
                                       ')'
                                   )
-                                  ORDER BY psl2.date_created, psl2.id ASC
+                                  ORDER BY psl2.id ASC
                                   SEPARATOR ', '
                               )
                               FROM m_prequalification_status_log psl2
+                              LEFT JOIN m_appuser cu ON cu.id = psl2.updatedby_id
                               WHERE psl2.prequalification_id = pg.id
                                 AND psl2.comments IS NOT NULL
                                 AND psl2.is_exception IS NOT NULL
@@ -526,6 +534,40 @@ public class ResolutionCommiteeReport {
                                 where pg.id = ? and psl.to_status in (1003,1004,1005,1006,911,912,913,914) GROUP BY psl.to_status order by psl.id desc
                 """;
         return this.jdbcTemplate.queryForList(sql, prequalificationId, loanId, prequalificationId);
+    }
+
+    // E1-22: quién resolvió en cada comité y cuándo. Un registro de salida de un estado de comité (from_status) es la
+    // decisión de ese comité; antes se tomaba el registro de entrada (to_status), que muestra a quien envió el caso.
+    // Se excluyen los registros de comentarios (is_exception no nulo). También se listan las renegociaciones aceptadas.
+    private List<Map<String, Object>> retrieveCommitteeDecisions(Long prequalificationId) {
+        String sql = """
+                SELECT (CASE psl.from_status
+                            WHEN 1006 THEN 'COMMITTEE A' WHEN 1005 THEN 'COMMITTEE B'
+                            WHEN 1004 THEN 'COMMITTEE C' WHEN 1003 THEN 'COMMITTEE D'
+                            WHEN 914 THEN 'COMMITTEE A CON EXCEPCIONES' WHEN 913 THEN 'COMMITTEE B CON EXCEPCIONES'
+                            WHEN 912 THEN 'COMMITTEE C CON EXCEPCIONES' WHEN 911 THEN 'COMMITTEE D CON EXCEPCIONES'
+                            WHEN 1007 THEN 'RENEGOCIACIÓN (LÍDER DE AGENCIA)'
+                            ELSE 'INVÁLIDO' END) AS commiteeLevel,
+                       CONCAT(au.username, ' - ', au.firstname, ' ', au.lastname) AS updatedBy,
+                       CASE WHEN psl.created_at IS NULL THEN DATE_FORMAT(psl.date_created, '%d/%m/%Y')
+                            ELSE DATE_FORMAT(psl.created_at, '%d/%m/%Y %H:%i') END AS logDate,
+                       (CASE
+                            WHEN psl.from_status = 1007 AND psl.to_status = 900 THEN 'Aceptó la renegociación (aprobación final)'
+                            WHEN psl.from_status = 1007 THEN 'Respondió a la renegociación (aceptó, argumentó o envió a modificar)'
+                            WHEN psl.to_status = 1007 THEN 'Propuso renegociación'
+                            WHEN psl.to_status = 900 THEN 'Aprobó (aprobación final)'
+                            WHEN psl.to_status IN (300, 304) THEN 'Rechazó'
+                            WHEN psl.to_status IN (1003, 1004, 1005, 1006, 911, 912, 913, 914) THEN 'Aprobó y recomendó al siguiente comité'
+                            ELSE 'Resolvió' END) AS decision
+                FROM m_prequalification_status_log psl
+                JOIN m_appuser au ON au.id = psl.updatedby_id
+                WHERE psl.prequalification_id = ?
+                  AND psl.from_status IN (1003, 1004, 1005, 1006, 911, 912, 913, 914, 1007)
+                  AND psl.to_status <> psl.from_status
+                  AND psl.is_exception IS NULL
+                ORDER BY psl.id
+                """;
+        return this.jdbcTemplate.queryForList(sql, prequalificationId);
     }
 
     private Map<String, String> getTemplateLabels() {
